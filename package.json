@@ -1,0 +1,12 @@
+{
+  "name": "skillpilot-day7-portfolio",
+  "version": "1.0.0",
+  "description": "A basic personal portfolio built strictly with Express.js.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
