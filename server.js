@@ -1,18 +1,21 @@
+require('dotenv').config();
 const express = require('express');
 const path = require('path');
+const { pool, initDb } = require('./db/pool');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
 
 const portfolio = {
   name: 'Govind Tripathi',
   role: 'Full Stack Developer',
   location: 'India',
   bio: "I'm Govind, a B.Tech Computer Science student and full-stack developer building fast, clean web applications and backend services.",
-  skills: ['JavaScript', 'Node.js', 'Express.js', 'React', 'Next.js', 'Java', 'Spring Boot', 'WebGL'],
+  skills: ['JavaScript', 'Node.js', 'Express.js', 'PostgreSQL', 'React', 'Next.js', 'Java', 'Spring Boot'],
   experience: {
     role: 'Full Stack Developer',
     company: 'Independent Contractor (Freelance)',
@@ -62,11 +65,18 @@ function escapeHtml(value) {
   });
 }
 
+function parseId(rawId) {
+  if (!/^\d+$/.test(rawId)) return null;
+  const id = Number(rawId);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 function renderPage(title, activePath, content) {
   const navItems = [
     { href: '/', label: 'Home' },
     { href: '/about', label: 'About' },
     { href: '/projects', label: 'Projects' },
+    { href: '/users', label: 'Users' },
     { href: '/contact', label: 'Contact' }
   ];
 
@@ -99,7 +109,7 @@ function renderPage(title, activePath, content) {
 
   <footer class="site-footer">
     <div class="container">
-      <p>&copy; ${new Date().getFullYear()} ${escapeHtml(portfolio.name)} &middot; Built strictly with Express.js</p>
+      <p>&copy; ${new Date().getFullYear()} ${escapeHtml(portfolio.name)} &middot; Express.js &amp; PostgreSQL</p>
     </div>
   </footer>
 </body>
@@ -212,6 +222,60 @@ app.get('/projects', (req, res) => {
   );
 });
 
+app.get('/users', async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      'SELECT id, name, email, role, message, created_at FROM users ORDER BY created_at DESC'
+    );
+
+    const rowsHtml = rows.length
+      ? rows
+          .map(
+            (u) => `
+            <tr>
+              <td>${escapeHtml(u.id)}</td>
+              <td>${escapeHtml(u.name)}</td>
+              <td>${escapeHtml(u.email)}</td>
+              <td>${escapeHtml(u.role)}</td>
+              <td>${escapeHtml(u.message || '')}</td>
+              <td>${escapeHtml(new Date(u.created_at).toLocaleString())}</td>
+            </tr>`
+          )
+          .join('')
+      : '<tr><td colspan="6" class="empty-cell">No users stored yet. Submit the contact form or POST to <code>/api/users</code>.</td></tr>';
+
+    res.send(
+      renderPage(
+        'Users',
+        '/users',
+        `
+        <section class="section">
+          <h1>Registered Users &amp; Contacts</h1>
+          <p class="subtitle">Stored in PostgreSQL (<code>users</code> table).</p>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Message</th>
+                  <th>Created</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </section>
+        `
+      )
+    );
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/contact', (req, res) => {
   res.send(
     renderPage(
@@ -247,9 +311,9 @@ app.get('/contact', (req, res) => {
   );
 });
 
-app.post('/contact', (req, res) => {
+app.post('/contact', async (req, res, next) => {
   const name = (req.body.name || '').trim();
-  const email = (req.body.email || '').trim();
+  const email = (req.body.email || '').trim().toLowerCase();
   const message = (req.body.message || '').trim();
 
   if (!name || !email || !message) {
@@ -268,29 +332,156 @@ app.post('/contact', (req, res) => {
     );
   }
 
-  console.log('Contact message received:', { name, email, message });
+  try {
+    await pool.query(
+      `INSERT INTO users (name, email, role, message)
+       VALUES ($1, $2, 'visitor', $3)
+       ON CONFLICT (email)
+       DO UPDATE SET name = EXCLUDED.name, message = EXCLUDED.message`,
+      [name, email, message]
+    );
 
-  return res.send(
-    renderPage(
-      'Message Received',
-      '/contact',
-      `
-      <section class="section">
-        <h1>Thanks, ${escapeHtml(name)}!</h1>
-        <p>Your message has been logged on the server (demo form, no email is sent).</p>
-        <p><a href="/">&larr; Back to Home</a></p>
-      </section>
-      `
-    )
-  );
+    return res.send(
+      renderPage(
+        'Message Received',
+        '/contact',
+        `
+        <section class="section">
+          <h1>Thanks, ${escapeHtml(name)}!</h1>
+          <p>Your details and message have been saved to the PostgreSQL <code>users</code> table.</p>
+          <p><a href="/users">View users &rarr;</a> &middot; <a href="/">&larr; Back to Home</a></p>
+        </section>
+        `
+      )
+    );
+  } catch (err) {
+    return next(err);
+  }
 });
 
 app.get('/api/portfolio', (req, res) => {
   res.json(portfolio);
 });
 
+// PostgreSQL users CRUD API
+app.get('/api/users', async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      'SELECT id, name, email, role, message, created_at FROM users ORDER BY created_at DESC'
+    );
+    res.json(rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/users/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (id === null) {
+    return res.status(400).json({ error: 'Invalid user ID' });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      'SELECT id, name, email, role, message, created_at FROM users WHERE id = $1',
+      [id]
+    );
+    if (!rows.length) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    return res.json(rows[0]);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post('/api/users', async (req, res, next) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const role = typeof req.body?.role === 'string' && req.body.role.trim() ? req.body.role.trim() : 'visitor';
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+
+  if (!name || !email) {
+    return res.status(400).json({ error: "'name' and 'email' are required" });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO users (name, email, role, message)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, name, email, role, message, created_at`,
+      [name, email, role, message]
+    );
+    return res.status(201).json(rows[0]);
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'A user with that email already exists' });
+    }
+    return next(err);
+  }
+});
+
+app.put('/api/users/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (id === null) {
+    return res.status(400).json({ error: 'Invalid user ID' });
+  }
+
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const role = typeof req.body?.role === 'string' && req.body.role.trim() ? req.body.role.trim() : 'visitor';
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+
+  if (!name || !email) {
+    return res.status(400).json({ error: "'name' and 'email' are required" });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `UPDATE users
+       SET name = $1, email = $2, role = $3, message = $4
+       WHERE id = $5
+       RETURNING id, name, email, role, message, created_at`,
+      [name, email, role, message, id]
+    );
+    if (!rows.length) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    return res.json(rows[0]);
+  } catch (err) {
+    if (err.code === '23505') {
+      return res.status(409).json({ error: 'A user with that email already exists' });
+    }
+    return next(err);
+  }
+});
+
+app.delete('/api/users/:id', async (req, res, next) => {
+  const id = parseId(req.params.id);
+  if (id === null) {
+    return res.status(400).json({ error: 'Invalid user ID' });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      'DELETE FROM users WHERE id = $1 RETURNING id, name, email, role, message, created_at',
+      [id]
+    );
+    if (!rows.length) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    return res.json({ message: 'User deleted', deleted: rows[0] });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 app.use((req, res) => {
-  res.status(404).send(
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ error: 'Route not found' });
+  }
+
+  return res.status(404).send(
     renderPage(
       'Not Found',
       '',
@@ -305,6 +496,47 @@ app.use((req, res) => {
   );
 });
 
-app.listen(PORT, () => {
-  console.log(`Portfolio server running at http://localhost:${PORT}`);
+app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON body' });
+  }
+
+  console.error(err);
+  if (req.path.startsWith('/api/')) {
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+
+  return res.status(500).send(
+    renderPage(
+      'Server Error',
+      '',
+      `
+      <section class="section">
+        <h1>500 - Internal Server Error</h1>
+        <p>Something went wrong. Check that PostgreSQL is running and <code>DATABASE_URL</code> is configured.</p>
+        <p><a href="/">&larr; Back to Home</a></p>
+      </section>
+      `
+    )
+  );
 });
+
+async function startServer() {
+  if (!process.env.DATABASE_URL) {
+    throw new Error('DATABASE_URL is not set. Copy .env.example to .env and configure PostgreSQL.');
+  }
+  await initDb();
+  console.log('Connected to PostgreSQL and ensured users table exists');
+  return app.listen(PORT, () => {
+    console.log(`Portfolio server running at http://localhost:${PORT}`);
+  });
+}
+
+if (require.main === module) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { app, startServer };
