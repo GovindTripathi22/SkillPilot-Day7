@@ -1,12 +1,13 @@
-# SkillPilot Day 7 - Express.js Portfolio with PostgreSQL Users Table
+# SkillPilot Day 7 - Express.js Portfolio with PostgreSQL & Auth Dashboard
 
-A personal portfolio built with **Express.js** and a **PostgreSQL** `users` table (via `pg`).
+A personal portfolio built with **Express.js** and **PostgreSQL** (`pg`), featuring session-based login/logout, password hashing (`crypto.scrypt`), and a protected portfolio dashboard.
 
 ## Files
 
-- `server.js` — Express server, portfolio pages, contact form persistence, and `/api/users` CRUD API
-- `db/schema.sql` — PostgreSQL `users` table DDL
-- `db/pool.js` — `pg.Pool` configuration and `initDb()` schema initializer
+- `server.js` — Express server, portfolio pages, login/logout/register routes, protected `/dashboard`, contact form persistence, and REST APIs
+- `utils/auth.js` — Password hashing (`scrypt`), SHA-256 hashed PostgreSQL sessions, cookie helpers, and auth/role middleware
+- `db/schema.sql` — PostgreSQL `users` and `sessions` table DDL
+- `db/pool.js` — `pg.Pool` configuration, `initDb()` schema initializer, and optional env-driven admin seeding
 - `public/style.css` — Minimal stylesheet
 - `.env.example` — Environment variable template
 
@@ -25,7 +26,11 @@ A personal portfolio built with **Express.js** and a **PostgreSQL** `users` tabl
    DATABASE_URL=postgresql://postgres:postgres@localhost:5432/skillpilot_portfolio
    ```
 
-3. Start the server (automatically creates the `users` table if missing):
+   Optional variables:
+   - `NODE_ENV=production` — marks session cookies `Secure` (use over HTTPS).
+   - `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` — seeds an initial `admin` user on startup if that email does not exist (no hardcoded default password is used).
+
+3. Start the server (automatically creates/migrates `users` and `sessions` tables):
 
    ```bash
    npm start
@@ -35,15 +40,28 @@ Open `http://localhost:3000`.
 
 ## Routes
 
-- `GET /` — Home page
+### Portfolio Pages
+- `GET /` — Home page (shows `Login` when signed out, `Dashboard` and `Logout` when signed in)
 - `GET /about` — About, experience, and skills
 - `GET /projects` — Projects list
-- `GET /users` — HTML table of rows stored in PostgreSQL `users`
 - `GET /contact` — Contact links and form
-- `POST /contact` — Saves/updates visitor details and message in PostgreSQL `users`
-- `GET /api/portfolio` — Portfolio data as JSON
-- `GET /api/users` — List all users
-- `GET /api/users/:id` — Get a single user by ID
-- `POST /api/users` — Create a user (`201`, `409` on duplicate email)
-- `PUT /api/users/:id` — Update a user (`404` if not found)
-- `DELETE /api/users/:id` — Delete a user (`404` if not found)
+- `POST /contact` — Saves/updates visitor details and message in PostgreSQL `users` (never overwrites registered user accounts)
+- `GET /dashboard` — Protected portfolio dashboard (profile, logout button, portfolio summary, and full `users` table for `admin` or own account row for `user`)
+- `GET /users` — Redirects to `/dashboard`
+
+### Auth Routes (HTML & JSON)
+- `GET /login`, `POST /login` — Sign in with email and password (redirects to `/dashboard`)
+- `GET /register`, `POST /register` — Create a `user` account and start a session
+- `POST /logout` — Deletes the session from PostgreSQL, clears cookie, redirects to `/login?loggedOut=1`
+- `POST /api/auth/register` — Register via JSON (`201`, `400`, `409`)
+- `POST /api/auth/login` — Login via JSON (`200`, `400`, `401`)
+- `POST /api/auth/logout` — Logout via JSON (`200`)
+- `GET /api/auth/me` — Returns the current authenticated user (`401` if signed out)
+
+### Portfolio & Users API
+- `GET /api/portfolio` — Public portfolio data as JSON
+- `GET /api/users` — List all users (`admin` only)
+- `GET /api/users/:id` — Get a user (`admin` or self)
+- `POST /api/users` — Create a user (`admin` only, `201`, `409` on duplicate email)
+- `PUT /api/users/:id` — Update a user (`admin` or self; only `admin` can change `role`)
+- `DELETE /api/users/:id` — Delete a user (`admin` or self)
