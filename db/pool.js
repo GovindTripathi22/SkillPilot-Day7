@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
-const { hashPassword } = require('../utils/auth');
+const { hashPassword } = require('../utils/crypto');
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL
